@@ -118,6 +118,17 @@ pgmoneta_ext_get_oid_by_dbname(char* dbname);
 List*
 pgmoneta_ext_get_all_oids(void);
 
+/**
+ * Format a string into a fixed-size buffer.
+ * @param buf The destination buffer (may be NULL if n == 0)
+ * @param n The size of the destination buffer
+ * @param fmt The format string
+ * @param ... The format arguments
+ * @return Number of characters that would have been written (excluding the NUL byte)
+ */
+int
+pgmoneta_ext_snprintf(char* buf, size_t n, const char* fmt, ...);
+
 #ifdef __cplusplus
 }
 #endif

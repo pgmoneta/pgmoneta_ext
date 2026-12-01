@@ -678,37 +678,40 @@ list_files(const char* name, List** path_list)
    while ((entry = readdir(dir)) != NULL)
    {
       char path[MAX_PATH];
-      snprintf(path, sizeof(path), "%s/%s", name, entry->d_name);
-
       struct stat path_stat;
-      struct path_info* p_info = (struct path_info*) palloc(sizeof(struct path_info));
+      struct path_info* p_info;
+      bool is_dir;
+
+      if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+      {
+         continue;
+      }
+
+      pgmoneta_ext_snprintf(path, sizeof(path), "%s/%s", name, entry->d_name);
 
       if (stat(path, &path_stat) != 0)
       {
          continue;
       }
 
-      p_info->size = path_stat.st_size;
-      strncpy(p_info->name, path, MAX_PATH);
-
       if (S_ISDIR(path_stat.st_mode))
       {
-         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-         {
-            continue;
-         }
+         is_dir = true;
          list_files(path, path_list);
-
-         p_info->is_dir = true;
       }
-      else if(S_ISREG(path_stat.st_mode))
+      else if (S_ISREG(path_stat.st_mode))
       {
-         p_info->is_dir = false;
+         is_dir = false;
       }
       else
       {
          continue;
       }
+
+      p_info = (struct path_info*) palloc(sizeof(struct path_info));
+      p_info->size = path_stat.st_size;
+      p_info->is_dir = is_dir;
+      pgmoneta_ext_snprintf(p_info->name, MAX_PATH, "%s", path);
 
       *path_list = lappend(*path_list, p_info);
    }
