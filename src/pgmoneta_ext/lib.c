@@ -350,11 +350,12 @@ pgmoneta_ext_get_file(PG_FUNCTION_ARGS)
          // Read the file content in chunks
          while ((bytes_read = fread(buffer, 1, sizeof(buffer), file)) > 0)
          {
-            if (ferror(file))
-            {
-               ereport(ERROR, (errmsg_internal("pgmoneta_ext_get_file: Could not read file \"%s\": %m", file_path)));
-            }
             appendBinaryStringInfo(&result, buffer, bytes_read);
+         }
+
+         if (ferror(file))
+         {
+            ereport(ERROR, (errmsg_internal("pgmoneta_ext_get_file: Could not read file \"%s\": %m", file_path)));
          }
       }
       PG_CATCH();
