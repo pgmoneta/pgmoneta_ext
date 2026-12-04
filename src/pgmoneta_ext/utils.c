@@ -48,6 +48,8 @@
 #include <utils/syscache.h>
 
 /* system */
+#include <stdarg.h>
+#include <stdio.h>
 
 bool
 pgmoneta_ext_check_superuser(Oid roleid)
@@ -222,4 +224,17 @@ pgmoneta_ext_get_all_oids(void)
    table_close(rel, AccessShareLock);
 
    return db_list;
+}
+
+int
+pgmoneta_ext_snprintf(char* buf, size_t n, const char* fmt, ...)
+{
+   va_list ap;
+   int ret;
+
+   va_start(ap, fmt);
+   ret = vsnprintf(buf, n, fmt, ap);
+   va_end(ap);
+
+   return ret;
 }
