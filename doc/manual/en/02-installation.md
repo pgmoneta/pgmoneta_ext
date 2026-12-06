@@ -4,7 +4,7 @@
 
 ## Fedora
 
-You need to add the [PostgreSQL YUM repository](https://yum.postgresql.org/), for example for Fedora 40
+You need to add the [PostgreSQL YUM repository](https://yum.postgresql.org/), for example for Fedora 42
 
 ``` sh
 dnf install -y https://download.postgresql.org/pub/repos/yum/reporpms/F-42-x86_64/pgdg-fedora-repo-latest.noarch.rpm
@@ -52,7 +52,7 @@ We recommend using Fedora to test and run [**pgmoneta_ext**][pgmoneta_ext], but 
 * [gcc 8+][gcc] (C17)
 * [cmake][cmake]
 * [make][make]
-* [PostgreSQL][postgresql]
+* [PostgreSQL][postgresql] 15 to 19
 
 ```sh
 dnf install git gcc cmake make postgresql-server postgresql-server-devel openssl-devel
@@ -105,7 +105,7 @@ On FreeBSD, `pkg` is used instead of `dnf` or `yum`.
 Use `pkg install <package name>` to install the following packages
 
 ``` sh
-git gcc cmake gmake postgresql14-server postgresql14-client
+git gcc cmake gmake postgresql19-server postgresql19-client
 ```
 
 ### Build
