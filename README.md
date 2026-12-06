@@ -10,6 +10,12 @@
 
 `pgmoneta_ext` is a PostgreSQL extension.
 
+## Supported PostgreSQL versions
+
+`pgmoneta_ext` supports PostgreSQL 15, 16, 17, 18 and 19.
+
+`pgmoneta` only needs the extension for incremental backups on PostgreSQL 15 and 16. PostgreSQL 17 and later have native incremental backup.
+
 ## Tested platforms
 
 * [Fedora](https://getfedora.org/) 32+
@@ -26,7 +32,7 @@
 * [gcc 8+](https://gcc.gnu.org) (C17)
 * [cmake](https://cmake.org)
 * [make](https://www.gnu.org/software/make/)
-* [PostgreSQL](https://www.postgresql.org)
+* [PostgreSQL](https://www.postgresql.org) 15 to 19
 
 ```sh
 dnf install git gcc cmake make postgresql-server-devel openssl-devel

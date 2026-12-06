@@ -394,7 +394,7 @@ pgmoneta_ext_get_files(PG_FUNCTION_ARGS)
    Datum values[3];
    bool nulls[3];
    ListCell* cell;
-   
+
    List* path_list = NIL;
    struct stat path_stat;
    Oid roleid;
@@ -420,7 +420,7 @@ pgmoneta_ext_get_files(PG_FUNCTION_ARGS)
 
    if (S_ISDIR(path_stat.st_mode))
    {
-      FuncCallContext *funcctx;
+      FuncCallContext* funcctx;
 
       if (SRF_IS_FIRSTCALL())
       {
@@ -547,7 +547,7 @@ pgmoneta_ext_receive_file_chunk(PG_FUNCTION_ARGS)
          PG_RETURN_INT32(1);
       }
 
-      if (fwrite(decoded_data, 1, decoded_len, file) != decoded_len)
+      if (fwrite(VARDATA(decoded_data), 1, decoded_len, file) != decoded_len)
       {
          flock(fd, LOCK_UN);
          pfree(decoded_data);
@@ -633,7 +633,7 @@ base64_decode(text* base64, size_t* decoded_len)
 
    decoded_bytea = (bytea*) palloc(VARHDRSZ + *decoded_len);
 
-   actual_decoded_len = pg_b64_decode(base64_str, base64_len, VARDATA(decoded_bytea), *decoded_len);
+   actual_decoded_len = pg_b64_decode(base64_str, base64_len, (void*) VARDATA(decoded_bytea), *decoded_len);
 
    if (actual_decoded_len < 0)
    {
@@ -654,7 +654,7 @@ base64_encode(bytea* data)
    size_t data_len = VARSIZE_ANY_EXHDR(data);
    size_t encoded_len = pg_b64_enc_len(data_len);
    char* encoded = palloc(encoded_len + 1);
-   int actual_encoded_len = pg_b64_encode(VARDATA_ANY(data), data_len, encoded, encoded_len);
+   int actual_encoded_len = pg_b64_encode((void*) VARDATA_ANY(data), data_len, encoded, encoded_len);
 
    text* result = (text*)palloc(VARHDRSZ + actual_encoded_len);
    SET_VARSIZE(result, VARHDRSZ + actual_encoded_len);
@@ -701,7 +701,7 @@ list_files(const char* name, List** path_list)
 
          p_info->is_dir = true;
       }
-      else if(S_ISREG(path_stat.st_mode))
+      else if (S_ISREG(path_stat.st_mode))
       {
          p_info->is_dir = false;
       }

@@ -14,6 +14,12 @@
 
 This extension will be installed on the server side and is primarily designed to help pgmoneta perform incremental backups.
 
+## Supported PostgreSQL versions
+
+`pgmoneta_ext` supports PostgreSQL 15, 16, 17, 18 and 19.
+
+`pgmoneta` only needs the extension for incremental backups on PostgreSQL 15 and 16. PostgreSQL 17 and later have native incremental backup.
+
 ## Platforms
 
 The supported platforms are

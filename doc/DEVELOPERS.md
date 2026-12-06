@@ -1,6 +1,6 @@
 # Developer guide
 
-for Fedora 40
+for Fedora 42
 
 ## Install PostgreSql
 
@@ -8,7 +8,7 @@ for Fedora 40
 dnf install postgresql-server
 ```
 
-for Fedora 40, this will install PostgreSQL 15
+pgmoneta_ext supports PostgreSQL 15 to 19. Check the installed version with `postgres --version`; for another version use the [PostgreSQL YUM repository](https://yum.postgresql.org/)
 
 ## Install pgmoneta_ext
 

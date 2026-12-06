@@ -67,7 +67,7 @@ The `podman-docker.noarch` package simplifies the use of `Podman` for users accu
 
 ### Test on container
 
-You can easily use `CTest` to test all PostgreSQL versions from 14 to 18. It will automatically build the container and run all the test suites for you.
+You can easily use `CTest` to test all supported PostgreSQL versions from 15 to 19. It will automatically build the container and run all the test suites for you.
 
 After you follow the [DEVELOPERS.md][developers] to install `pgmoneta_ext`, go to the directory `/pgmoneta_ext/build` and run the test.
 
@@ -84,6 +84,12 @@ ctest -j 8
 This will run the tests in parallel using the given number of jobs.
 
 `CTest` will output logs into `/pgmoneta_ext/build/Testing/Temporary/LastTest.log`. If you want to check the specific process, you can review that log file.
+
+To test a single version, run `testsuite.sh` directly. The PostgreSQL version is the third argument, or the `PGVERSION` environment variable, and must be 15, 16, 17, 18 or 19. The default is `19`.
+
+``` sh
+PGVERSION=16 ./test/testsuite.sh ./test
+```
 
 ### Local test
 

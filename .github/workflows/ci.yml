@@ -10,354 +10,156 @@ on:
       - main
 
 jobs:
-  test-postgresql-14-build:
+  test-postgresql:
+    name: PostgreSQL ${{ matrix.version }}
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [15, 16, 17, 18, 19]
+
+    env:
+      PGPREFIX: /home/runner/pgsql
+      PGDATA: /tmp/pgsql-${{ matrix.version }}
+      PGPASSWORD: secretpassword
 
     steps:
       - uses: actions/checkout@v4
-      - name: Update system
-        run: sudo apt-get update -y
       - name: Install dependencies
-        run: sudo apt-get install -y --no-install-recommends git gcc cmake make wget build-essential libreadline-dev zlib1g-dev flex bison libxml2-dev libxslt1-dev libssl-dev libxml2-utils xsltproc ccache pkg-config check
-      - name: Test PostgreSQL 14
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends gcc cmake make build-essential libreadline-dev zlib1g-dev flex bison libicu-dev libssl-dev pkg-config check
+      - name: Find REL_${{ matrix.version }}_STABLE
+        id: pg
+        run: |
+          sha=$(git ls-remote https://github.com/postgres/postgres.git "refs/heads/REL_${{ matrix.version }}_STABLE" | cut -f1)
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Restore PostgreSQL ${{ matrix.version }}
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.PGPREFIX }}
+          key: pgsql-${{ matrix.version }}-${{ steps.pg.outputs.sha }}
+      - name: Build PostgreSQL ${{ matrix.version }}
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           set -e
-          install_postgresql() {
-            version=${1:-14}
-            git_repo="https://github.com/postgres/postgres.git"
-            cd /tmp
-            git clone --branch "REL_${version}_STABLE" --single-branch --depth 1 "$git_repo"
-            cd /tmp/postgres
-            ./configure --prefix=/usr/local/pgsql
-            make
-            sudo make install
-            sudo -u postgres /usr/local/pgsql/bin/initdb -D /tmp/pgsql-${version}
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile start
-            export PATH=/usr/local/pgsql/bin:$PATH
-            export LD_LIBRARY_PATH=/usr/local/pgsql/lib
-          }
-
-          config_postgresql(){
-            version=${1:-14}
-            sudo -u postgres sed -i 's/^#\s*password_encryption\s*=\s*\(md5\|scram-sha-256\)/password_encryption = scram-sha-256/' /tmp/pgsql-${version}/postgresql.conf
-            sudo -u postgres sed -i '/^host/d' /tmp/pgsql-${version}/pg_hba.conf
-            sudo -u postgres bash -c "cat <<EOF >> /tmp/pgsql-${version}/pg_hba.conf
-          host    postgres         repl            127.0.0.1/32            scram-sha-256
-          host    postgres         repl            ::1/128                 scram-sha-256
-          host    replication      repl            127.0.0.1/32            scram-sha-256
-          host    replication      repl            ::1/128                 scram-sha-256
-          EOF"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile restart
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE ROLE repl WITH LOGIN REPLICATION PASSWORD 'secretpassword';"
-          }
-
-          install_pgmoneta_ext() {
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/
-            mkdir build
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/build/
-            cmake -DDOCS=false ..
-            make
-            sudo make install
-          }
-
-          create_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP EXTENSION IF EXISTS pgmoneta_ext;"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE EXTENSION pgmoneta_ext;"
-          }
-
-          test_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_version();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_fips();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP ROLE repl;"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile stop
-          }
-
-          echo "******************* START PostgreSQL 14 ******************"
-          install_postgresql 14
-          config_postgresql 14
-          install_pgmoneta_ext
-          create_pgmoneta_ext
-          test_pgmoneta_ext
-          echo "******************* PostgreSQL 14 Success ******************"
-
-  test-postgresql-14:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-      - name: Update system
-        run: sudo apt-get update -y
-      - name: Install dependencies
-        run: sudo apt-get install -y --no-install-recommends git gcc cmake make wget build-essential libreadline-dev zlib1g-dev flex bison libxml2-dev libxslt1-dev libssl-dev libxml2-utils xsltproc ccache pkg-config check
-      - name: Test PostgreSQL 14
+          git clone --branch "REL_${{ matrix.version }}_STABLE" --single-branch --depth 1 https://github.com/postgres/postgres.git /tmp/postgres
+          cd /tmp/postgres
+          ./configure --prefix="$PGPREFIX"
+          make -s -j"$(nproc)"
+          make -s install
+      - name: Save PostgreSQL ${{ matrix.version }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.PGPREFIX }}
+          key: pgsql-${{ matrix.version }}-${{ steps.pg.outputs.sha }}
+      - name: Build pgmoneta_ext
+        run: |
+          set -e
+          echo "$PGPREFIX/bin" >> "$GITHUB_PATH"
+          export PATH="$PGPREFIX/bin:$PATH"
+          cmake -S . -B build -DDOCS=false -DCMAKE_C_FLAGS=-Werror
+          cmake --build build
+          cmake --install build
+      - name: Start PostgreSQL ${{ matrix.version }}
+        run: |
+          set -e
+          initdb -U postgres --auth-local=trust --auth-host=scram-sha-256 -D "$PGDATA"
+          pg_ctl -D "$PGDATA" -l /tmp/logfile -w start
+      - name: Test pgmoneta_ext
         run: |
           set -e
 
-          install_postgresql() {
-            version=${1:-14}
-            git_repo="https://github.com/postgres/postgres.git"
-            cd /tmp
-            git clone --branch "REL_${version}_STABLE" --single-branch --depth 1 "$git_repo"
-            cd /tmp/postgres
-            ./configure --prefix=/usr/local/pgsql
-            make
-            sudo make install
-            sudo -u postgres /usr/local/pgsql/bin/initdb -D /tmp/pgsql-${version}
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile start
-            export PATH=/usr/local/pgsql/bin:$PATH
-            export LD_LIBRARY_PATH=/usr/local/pgsql/lib
+          su_sql() { psql -X -v ON_ERROR_STOP=1 -At -h /tmp -U postgres -d postgres "$@"; }
+          repl_sql() { psql -X -v ON_ERROR_STOP=1 -At -h 127.0.0.1 -U repl -d postgres "$@"; }
+
+          expect() {
+            if [ "$2" != "$3" ]; then
+              echo "FAIL $1: expected '$2', got '$3'"
+              exit 1
+            fi
+            echo "ok   $1"
           }
 
-          config_postgresql(){
-            version=${1:-14}
-            sudo -u postgres sed -i 's/^#\s*password_encryption\s*=\s*\(md5\|scram-sha-256\)/password_encryption = scram-sha-256/' /tmp/pgsql-${version}/postgresql.conf
-            sudo -u postgres sed -i '/^host/d' /tmp/pgsql-${version}/pg_hba.conf
-            sudo -u postgres bash -c "cat <<EOF >> /tmp/pgsql-${version}/pg_hba.conf
-          host    postgres         repl            127.0.0.1/32            scram-sha-256
-          host    postgres         repl            ::1/128                 scram-sha-256
-          host    replication      repl            127.0.0.1/32            scram-sha-256
-          host    replication      repl            ::1/128                 scram-sha-256
-          EOF"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile restart
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE ROLE repl WITH LOGIN REPLICATION PASSWORD 'secretpassword';"
+          denied() {
+            local out
+            if out=$(repl_sql -c "$2" 2>&1); then
+              echo "FAIL $1: repl was not denied: $out"
+              exit 1
+            fi
+            if ! grep -q "Current role is not" <<< "$out"; then
+              echo "FAIL $1: unexpected error: $out"
+              exit 1
+            fi
+            echo "ok   $1 denied"
           }
 
-          install_pgmoneta_ext() {
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/
-            mkdir build
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/build/
-            cmake -DDOCS=false ..
-            make
-            sudo make install
-          }
+          su_sql -c "DROP EXTENSION IF EXISTS pgmoneta_ext;"
+          su_sql -c "CREATE EXTENSION pgmoneta_ext;"
+          su_sql <<EOF
+          CREATE ROLE repl WITH LOGIN REPLICATION PASSWORD '$PGPASSWORD';
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_switch_wal() TO repl;
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_checkpoint() TO repl;
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_get_oid(text) TO repl;
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_get_oids() TO repl;
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_get_file(text) TO repl;
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_get_files(text) TO repl;
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_get_blocks(text, bigint[], int) TO repl;
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_receive_file_chunk(text, text) TO repl;
+          GRANT EXECUTE ON FUNCTION pgmoneta_ext_promote() TO repl;
+          CREATE TABLE ci_blocks AS SELECT g AS id, repeat('x', 100) AS pad FROM generate_series(1, 1000) g;
+          VACUUM FREEZE ci_blocks;
+          CHECKPOINT;
+          EOF
 
-          create_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP EXTENSION IF EXISTS pgmoneta_ext;"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE EXTENSION pgmoneta_ext;"
-          }
+          blocks_file="$PGDATA/$(su_sql -c "SELECT pg_relation_filepath('ci_blocks');")"
+          block_size=$(su_sql -c "SHOW block_size;")
+          chunk_file=/tmp/pgmoneta_ext_chunk
+          rm -f "$chunk_file"
 
-          test_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_version();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_fips();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP ROLE repl;"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile stop
-          }
+          expect "version" "$(su_sql -c "SELECT extversion FROM pg_extension WHERE extname = 'pgmoneta_ext';")" "$(repl_sql -c "SELECT pgmoneta_ext_version();")"
+          expect "fips" "f" "$(repl_sql -c "SELECT pgmoneta_ext_fips();")"
 
-          echo "******************* START PostgreSQL 14 ******************"
-          install_postgresql 14
-          config_postgresql 14
-          install_pgmoneta_ext
-          create_pgmoneta_ext
-          test_pgmoneta_ext
-          echo "******************* PostgreSQL 14 Success ******************"
+          denied "switch_wal" "SELECT pgmoneta_ext_switch_wal();"
+          denied "promote" "SELECT pgmoneta_ext_promote();"
+          denied "checkpoint" "SELECT pgmoneta_ext_checkpoint();"
+          denied "get_oid" "SELECT pgmoneta_ext_get_oid('postgres');"
+          denied "get_oids" "SELECT * FROM pgmoneta_ext_get_oids() AS t(oid oid, dbname text);"
+          denied "get_file" "SELECT pgmoneta_ext_get_file('$PGDATA/PG_VERSION');"
+          denied "get_files" "SELECT * FROM pgmoneta_ext_get_files('$PGDATA/global');"
+          denied "get_blocks" "SELECT pgmoneta_ext_get_blocks('$blocks_file', ARRAY[0]::bigint[], $block_size);"
+          denied "receive_file_chunk" "SELECT pgmoneta_ext_receive_file_chunk('aGVsbG8=', '$chunk_file');"
 
-  test-postgresql-15:
-    runs-on: ubuntu-latest
+          su_sql -c "GRANT pg_checkpoint, pg_read_all_data, pg_read_server_files, pg_write_server_files TO repl;"
 
-    steps:
-      - uses: actions/checkout@v4
-      - name: Update system
-        run: sudo apt-get update -y
-      - name: Install dependencies
-        run: sudo apt-get install -y --no-install-recommends git gcc cmake make wget build-essential libreadline-dev zlib1g-dev flex bison libxml2-dev libxslt1-dev libssl-dev libxml2-utils xsltproc ccache pkg-config check
-      - name: Test PostgreSQL 15
-        run: |
-          set -e
-          install_postgresql() {
-            version=${1:-14}
-            git_repo="https://github.com/postgres/postgres.git"
-            cd /tmp
-            git clone --branch "REL_${version}_STABLE" --single-branch --depth 1 "$git_repo"
-            cd /tmp/postgres
-            ./configure --prefix=/usr/local/pgsql
-            make
-            sudo make install
-            sudo -u postgres /usr/local/pgsql/bin/initdb -D /tmp/pgsql-${version}
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile start
-            export PATH=/usr/local/pgsql/bin:$PATH
-            export LD_LIBRARY_PATH=/usr/local/pgsql/lib
-          }
+          expect "switch_wal" "t" "$(su_sql -c "SELECT success FROM pgmoneta_ext_switch_wal();")"
+          expect "checkpoint" "t" "$(repl_sql -c "SELECT success FROM pgmoneta_ext_checkpoint();")"
+          expect "get_oid" "t" "$(repl_sql -c "SELECT pgmoneta_ext_get_oid('postgres') = oid::text FROM pg_database WHERE datname = 'postgres';")"
+          expect "get_oid missing" "t" "$(repl_sql -c "SELECT pgmoneta_ext_get_oid('no_such_database') IS NULL;")"
+          expect "get_oids" "$(repl_sql -c "SELECT count(*) FROM pg_database;")" \
+            "$(repl_sql -c "SELECT count(*) FROM pgmoneta_ext_get_oids() AS t(oid oid, dbname text) JOIN pg_database d ON d.oid = t.oid AND d.datname = t.dbname;")"
+          expect "get_file" "${{ matrix.version }}" "$(repl_sql -c "SELECT convert_from(decode(pgmoneta_ext_get_file('$PGDATA/PG_VERSION'), 'base64'), 'UTF8');")"
+          expect "get_files dir" "8192" "$(repl_sql -c "SELECT size FROM pgmoneta_ext_get_files('$PGDATA/global') WHERE name = '$PGDATA/global/pg_control';")"
+          expect "get_files file" "f|8192" "$(repl_sql -c "SELECT is_dir, size FROM pgmoneta_ext_get_files('$PGDATA/global/pg_control');")"
+          expect "get_blocks" \
+            "$(su_sql -c "SELECT md5(substring(pg_read_binary_file('$blocks_file') FROM $block_size * 2 + 1 FOR $block_size) || substring(pg_read_binary_file('$blocks_file') FROM 1 FOR $block_size));")" \
+            "$(repl_sql -c "SELECT md5(decode(pgmoneta_ext_get_blocks('$blocks_file', ARRAY[2, 0]::bigint[], $block_size), 'base64'));")"
+          expect "get_blocks past end" "$block_size" "$(repl_sql -c "SELECT length(decode(pgmoneta_ext_get_blocks('$blocks_file', ARRAY[0, 1000000]::bigint[], $block_size), 'base64'));")"
+          expect "receive_file_chunk" "0" "$(repl_sql -c "SELECT pgmoneta_ext_receive_file_chunk(encode('hello'::bytea, 'base64'), '$chunk_file');")"
+          expect "receive_file_chunk content" "hello" "$(repl_sql -c "SELECT convert_from(decode(pgmoneta_ext_get_file('$chunk_file'), 'base64'), 'UTF8');")"
 
-          config_postgresql(){
-            version=${1:-14}
-            sudo -u postgres sed -i 's/^#\s*password_encryption\s*=\s*\(md5\|scram-sha-256\)/password_encryption = scram-sha-256/' /tmp/pgsql-${version}/postgresql.conf
-            sudo -u postgres sed -i '/^host/d' /tmp/pgsql-${version}/pg_hba.conf
-            sudo -u postgres bash -c "cat <<EOF >> /tmp/pgsql-${version}/pg_hba.conf
-          host    postgres         repl            127.0.0.1/32            scram-sha-256
-          host    postgres         repl            ::1/128                 scram-sha-256
-          host    replication      repl            127.0.0.1/32            scram-sha-256
-          host    replication      repl            ::1/128                 scram-sha-256
-          EOF"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile restart
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE ROLE repl WITH LOGIN REPLICATION PASSWORD 'secretpassword';"
-          }
-
-          install_pgmoneta_ext() {
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/
-            mkdir build
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/build/
-            cmake -DDOCS=false ..
-            make
-            sudo make install
-          }
-
-          create_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP EXTENSION IF EXISTS pgmoneta_ext;"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE EXTENSION pgmoneta_ext;"
-          }
-
-          test_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_version();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_fips();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP ROLE repl;"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile stop
-          }
-
-          echo "******************* START PostgreSQL 15 ******************"
-          install_postgresql 15
-          config_postgresql 15
-          install_pgmoneta_ext
-          create_pgmoneta_ext
-          test_pgmoneta_ext
-          echo "******************* PostgreSQL 15 Success ******************"
-
-  test-postgresql-16:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-      - name: Update system
-        run: sudo apt-get update -y
-      - name: Install dependencies
-        run: sudo apt-get install -y --no-install-recommends git gcc cmake make wget build-essential libreadline-dev zlib1g-dev flex bison libxml2-dev libxslt1-dev libssl-dev libxml2-utils xsltproc ccache pkg-config check
-      - name: Test PostgreSQL 16
-        run: |
-          set -e
-          install_postgresql() {
-            version=${1:-14}
-            git_repo="https://github.com/postgres/postgres.git"
-            cd /tmp
-            git clone --branch "REL_${version}_STABLE" --single-branch --depth 1 "$git_repo"
-            cd /tmp/postgres
-            ./configure --prefix=/usr/local/pgsql
-            make
-            sudo make install
-            sudo -u postgres /usr/local/pgsql/bin/initdb -D /tmp/pgsql-${version}
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile start
-            export PATH=/usr/local/pgsql/bin:$PATH
-            export LD_LIBRARY_PATH=/usr/local/pgsql/lib
-          }
-
-          config_postgresql(){
-            version=${1:-14}
-            sudo -u postgres sed -i 's/^#\s*password_encryption\s*=\s*\(md5\|scram-sha-256\)/password_encryption = scram-sha-256/' /tmp/pgsql-${version}/postgresql.conf
-            sudo -u postgres sed -i '/^host/d' /tmp/pgsql-${version}/pg_hba.conf
-            sudo -u postgres bash -c "cat <<EOF >> /tmp/pgsql-${version}/pg_hba.conf
-          host    postgres         repl            127.0.0.1/32            scram-sha-256
-          host    postgres         repl            ::1/128                 scram-sha-256
-          host    replication      repl            127.0.0.1/32            scram-sha-256
-          host    replication      repl            ::1/128                 scram-sha-256
-          EOF"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile restart
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE ROLE repl WITH LOGIN REPLICATION PASSWORD 'secretpassword';"
-          }
-
-          install_pgmoneta_ext() {
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/
-            mkdir build
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/build/
-            cmake -DDOCS=false ..
-            make
-            sudo make install
-          }
-
-          create_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP EXTENSION IF EXISTS pgmoneta_ext;"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE EXTENSION pgmoneta_ext;"
-          }
-
-          test_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_version();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_fips();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP ROLE repl;"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile stop
-          }
-
-          echo "******************* START PostgreSQL 16 ******************"
-          install_postgresql 16
-          config_postgresql 16
-          install_pgmoneta_ext
-          create_pgmoneta_ext
-          test_pgmoneta_ext
-          echo "******************* PostgreSQL 16 Success ******************"
-
-  test-postgresql-17:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-      - name: Update system
-        run: sudo apt-get update -y
-      - name: Install dependencies
-        run: sudo apt-get install -y --no-install-recommends git gcc cmake make wget build-essential libreadline-dev zlib1g-dev flex bison libxml2-dev libxslt1-dev libssl-dev libxml2-utils xsltproc ccache pkg-config check
-      - name: Test PostgreSQL 17
-        run: |
-          set -e
-          install_postgresql() {
-            version=${1:-14}
-            git_repo="https://github.com/postgres/postgres.git"
-            cd /tmp
-            git clone --branch "REL_${version}_STABLE" --single-branch --depth 1 "$git_repo"
-            cd /tmp/postgres
-            ./configure --prefix=/usr/local/pgsql
-            make
-            sudo make install
-            sudo -u postgres /usr/local/pgsql/bin/initdb -D /tmp/pgsql-${version}
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile start
-            export PATH=/usr/local/pgsql/bin:$PATH
-            export LD_LIBRARY_PATH=/usr/local/pgsql/lib
-          }
-
-          config_postgresql(){
-            version=${1:-14}
-            sudo -u postgres sed -i 's/^#\s*password_encryption\s*=\s*\(md5\|scram-sha-256\)/password_encryption = scram-sha-256/' /tmp/pgsql-${version}/postgresql.conf
-            sudo -u postgres sed -i '/^host/d' /tmp/pgsql-${version}/pg_hba.conf
-            sudo -u postgres bash -c "cat <<EOF >> /tmp/pgsql-${version}/pg_hba.conf
-          host    postgres         repl            127.0.0.1/32            scram-sha-256
-          host    postgres         repl            ::1/128                 scram-sha-256
-          host    replication      repl            127.0.0.1/32            scram-sha-256
-          host    replication      repl            ::1/128                 scram-sha-256
-          EOF"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile restart
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE ROLE repl WITH LOGIN REPLICATION PASSWORD 'secretpassword';"
-          }
-
-          install_pgmoneta_ext() {
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/
-            mkdir build
-            cd /home/runner/work/pgmoneta_ext/pgmoneta_ext/build/
-            cmake -DDOCS=false ..
-            make
-            sudo make install
-          }
-
-          create_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP EXTENSION IF EXISTS pgmoneta_ext;"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "CREATE EXTENSION pgmoneta_ext;"
-          }
-
-          test_pgmoneta_ext(){
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_version();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "SELECT pgmoneta_ext_fips();"
-            sudo -u postgres /usr/local/pgsql/bin/psql -U postgres -c "DROP ROLE repl;"
-            sudo -u postgres /usr/local/pgsql/bin/pg_ctl -D /tmp/pgsql-${version} -l /tmp/logfile stop
-          }
-
-          echo "******************* START PostgreSQL 17 ******************"
-          install_postgresql 17
-          config_postgresql 17
-          install_pgmoneta_ext
-          create_pgmoneta_ext
-          test_pgmoneta_ext
-          echo "******************* PostgreSQL 17 Success ******************"
-
+          if out=$(su_sql -c "SELECT pgmoneta_ext_promote();" 2>&1) || ! grep -q "recovery is not in progress" <<< "$out"; then
+            echo "FAIL promote: $out"
+            exit 1
+          fi
+          echo "ok   promote on a primary"
+      - name: Stop PostgreSQL ${{ matrix.version }}
+        if: always()
+        run: pg_ctl -D "$PGDATA" -m fast stop || true
+      - name: PostgreSQL log
+        if: failure()
+        run: cat /tmp/logfile || true
