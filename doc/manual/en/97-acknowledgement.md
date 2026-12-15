@@ -18,6 +18,7 @@ Ashutosh Sharma <ash2003sharma@gmail.com>
 ```
 Jesper Pedersen <jesper.pedersen@comcast.net>
 Haoran Zhang <andrewzhr9911@gmail.com>
+R Sai Pranav <rajasaipranav0@gmail.com>
 ```
 
 ## Contributing
