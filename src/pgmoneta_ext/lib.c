@@ -583,9 +583,10 @@ pgmoneta_ext_promote(PG_FUNCTION_ARGS)
    if (privileges & PRIVILEGE_SUPERUSER)
    {
 
+      // pg_promote() rejects wait_seconds <= 0, even when it doesn't wait
       promoted = DirectFunctionCall2(pg_promote,
                                      BoolGetDatum(false),
-                                     Int32GetDatum(0));
+                                     Int32GetDatum(60));
 
       PG_RETURN_BOOL(DatumGetBool(promoted));
    }
